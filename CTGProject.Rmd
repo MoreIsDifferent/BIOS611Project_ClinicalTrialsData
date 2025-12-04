@@ -73,11 +73,11 @@ CTG <- read.csv("ctg-studies.csv", stringsAsFactors = FALSE)
 
 ```{r}
 # clean data & summary
-sum(duplicated(CTG$`NCT Number`))
+# sum(duplicated(CTG$`NCT Number`))
 
 
-CTG %>% 
-  distinct(Phases)
+# CTG %>% 
+  # distinct(Phases)
 
 ```
 
@@ -276,6 +276,7 @@ ggplot(year_phase_summary, aes(x = StartYear, y = Count, color = Phases)) +
 
 
 ```
+
 ## Question 4  Top 50 Firm / Non-Firm Sponsors?
 Top Industry/Firm Sponsors: GlaxoSmithKline, AstraZeneca, and Pfizer are the top three industry/firm sponsors by trial count.
 Top Non-Industry Sponsors: Assiut University, Cairo University, and the National Cancer Institute (NCI) are the top three non-industry sponsors by trial count.
@@ -330,6 +331,18 @@ ggplot(top50_sponsors_nonfirm, aes(x = n, y = reorder(Sponsor, n))) +
 Sex Proportion: Across all clinical trials, the participant sex breakdown shows Female (9.7%) and Male (4.1%) , with 86.2% of trials including "ALL" sexes (i.e., not sex-limited).
 
 ```{r}
+
+
+
+sex_by_phase <- CTG %>%
+  filter(!is.na(Sex) & !is.na(Phases)) %>%
+  group_by(Phases, Sex) %>%
+  summarise(Count = n(), .groups = 'drop') %>%
+  group_by(Phases) %>%
+  mutate(Proportion = Count / sum(Count)) # <--- 移除多余的 %>%
+
+print(sex_by_phase) # 现在应该可以打印了
+
 sex_overall <- CTG %>%
   filter(!is.na(Sex)) %>%
   count(Sex) %>%
@@ -338,15 +351,6 @@ sex_overall <- CTG %>%
 print(sex_overall)
 
 
-sex_by_phase <- CTG %>%
-  filter(!is.na(Sex) & !is.na(Phases)) %>%
-  group_by(Phases, Sex) %>%
-  summarise(Count = n(), .groups = 'drop') %>%
-  group_by(Phases) %>%
-  mutate(Proportion = Count / sum(Count)) %>%
-
-
-print(sex_by_phase)
 
 #  merge
 sex_plot_data <- bind_rows(sex_overall, sex_by_phase %>% select(Phases, Sex, Proportion))
@@ -485,8 +489,8 @@ t-SNE: The t-SNE analysis, based on Conditions and Interventions, shows a cluste
 # cluster analysis of condition
 
 CTG_cd <- CTG %>%
-  filter(`Study Status`=="COMPLETED") %>%
-    filter(`Study Results` == "YES")
+  filter(`Study.Status`=="COMPLETED") %>%
+    filter(`Study.Results` == "YES")
 
 
 ```
@@ -524,7 +528,7 @@ dtm <- DocumentTermMatrix(corpus, control = list(weighting = weightTfIdf))
 dtm <- removeSparseTerms(dtm, 0.99)  # 大数据集使用更严格的阈值
 tfidf_matrix <- as.matrix(dtm)
 
-cat("TF-IDF矩阵维度:", dim(tfidf_matrix), "\n")
+
 ```
 
 
@@ -554,7 +558,7 @@ p1 <- ggplot(pca_df, aes(x = PC1, y = PC2)) +
     panel.grid.minor = element_blank(),
     panel.border = element_rect(fill = NA, color = "gray70")
   )
-
+print(p1)
 ggsave("01_pca_plot.png", p1, width = 10, height = 8)
 
 ```
@@ -566,7 +570,6 @@ duplicated_rows <- duplicated(pca_data_for_tsne)
 n_duplicates <- sum(duplicated_rows)
 
 if(n_duplicates > 0) {
-  cat("发现", n_duplicates, "条重复数据，已自动移除\n")
   pca_data_for_tsne <- pca_data_for_tsne[!duplicated_rows, ]
   CTG_sample_unique <- CTG_sample[!duplicated_rows, ]
 } else {
@@ -577,7 +580,6 @@ set.seed(123)
 # 对于大数据集，调整perplexity
 n_samples <- nrow(pca_data_for_tsne)
 perplexity_value <- min(50, max(30, floor(n_samples * 0.01)))
-cat("使用", n_samples, "条唯一数据，perplexity =", perplexity_value, "\n")
 
 tsne_result <- Rtsne(pca_data_for_tsne,
                      dims = 2, 
@@ -607,7 +609,7 @@ p2 <- ggplot(tsne_df, aes(x = tSNE1, y = tSNE2)) +
     panel.grid.minor = element_blank(),
     panel.border = element_rect(fill = NA, color = "gray70")
   )
-
+print(p2)
 ggsave("02_tsne_plot.png", p2, width = 10, height = 8)
 
 ```
@@ -622,7 +624,7 @@ Word Cloud: The most frequent keywords in studies that were completed and result
 
 # 10. 词云图 - 联合 (ggplot2)
 # ============================================
-cat("\n生成联合词云图...\n")
+
 
 word_freq_combined <- colSums(as.matrix(dtm))
 word_freq_combined <- sort(word_freq_combined, decreasing = TRUE)
@@ -644,6 +646,7 @@ p7 <- ggplot(wordcloud_combined_df, aes(label = word, size = freq, color = freq)
     plot.background = element_rect(fill = "white", color = NA)
   )
 
+print(p7)
 ggsave("05_wordcloud_combined.png", p7, width = 12, height = 10)
 ```
 
@@ -652,9 +655,9 @@ ggsave("05_wordcloud_combined.png", p7, width = 12, height = 10)
 ## Future Directions
 
 
-Future Directions:I plan to explore the Clinical Trial Patterns of Firms , specifically examining what specific strategies firms adopt and which factors influence whether trials progress to later stages.
+- Future Directions:I plan to explore the Clinical Trial Patterns of Firms , specifically examining what specific strategies firms adopt and which factors influence whether trials progress to later stages.
 
-Data Requirements: Additional firm-level and trial-level characteristics need to be collected for further analysis.
+- Data Requirements: Additional firm-level and trial-level characteristics need to be collected for further analysis.
 
 
 
