@@ -1,13 +1,12 @@
 # BIOS611 Project: Clinical Trials Analysis
 
-## I used the clinical trials data, which covers the clinicals trials records for all phases 
-## conducted by diverse agents. 
+I used the clinical trials data, which covers the clinicals trials records for all phases 
+conducted by diverse agents. 
 
-## `ctg-studies.csv is the raw data, and the CTGProjet.Rmd is the process file.
+`ctg-studies.csv is the raw data, and the CTGProjet.Rmd is the process file.
 
-## please run docker builder before running.
+please run docker builder before running.
 
-## readr package may not be correctly loaded. 
 
 
 
