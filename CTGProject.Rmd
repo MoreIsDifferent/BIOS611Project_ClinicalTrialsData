@@ -1,0 +1,666 @@
+---
+title: "BIOS 611 Project_Clinical Trials Data"
+author: "Yi Hao"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    self_contained: true
+    fig_caption: true
+---
+```{r setup, include=FALSE}
+
+knitr::opts_chunk$set(
+  echo = FALSE,     
+  warning = FALSE,   
+  message = FALSE      
+)
+```
+
+
+## Introduction
+Data is downloaded from ClinicalTrials.gov, which is a website and online database of clinical research studies and information about their results.
+
+I explored some patterns of this data.
+
+Dataset Size: The clinical trial data analyzed contains approximately 557,190 rows and 26 columns.
+
+```{r}
+# setwd("/Users/haoyi/Documents/CourseSlidesUNC/BIOS611/MyProjectYH/FinalProjectYH")
+
+```
+
+```{r}
+#install.packages("readr")
+#install.packages("dplyr")
+#install.packages("lubridate")
+#install.packages("ggplot2")
+#install.packages("scales")
+#install.packages("tidyr")
+#install.packages("tidygeocoder")
+#install.packages("maps")
+#install.packages("stringr")
+```
+
+
+```{r}
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(tidyr)
+library(stringr)
+library(tidygeocoder)
+library(maps)
+library(scales)
+library(tidyverse)
+library(tm)
+library(FactoMineR)
+library(Rtsne)
+library(wordcloud)
+library(RColorBrewer)
+library(factoextra)
+library(ggwordcloud)
+library(ggrepel)
+            
+```
+
+```{r}
+# import data
+CTG <- read.csv("ctg-studies.csv", stringsAsFactors = FALSE)
+#CTG <- read_csv("ctg-studies.csv")
+
+```
+
+```{r}
+# clean data & summary
+sum(duplicated(CTG$`NCT Number`))
+
+
+CTG %>% 
+  distinct(Phases)
+
+```
+
+## Question 1 Duration of clinical trials of each stage?
+Trial Duration (Median):
+The median duration for Phase 1 is approximately 26.6 months.
+Phase 3 has the longest median duration, at about 88.5 months.
+Phase 4 has a median duration of 30.8 months
+
+```{r}
+# Question 1: average length of clinical trials for each stage
+
+
+
+CTG <- CTG %>%
+  mutate(
+    # types
+    # trim data YYYY-MM
+    StartDate_ym      = substr(`Start.Date`, 1, 7),
+    CompletionDate_ym = substr(`Completion.Date`, 1, 7),
+
+    # year and month
+    StartYear  = as.integer(substr(StartDate_ym, 1, 4)),
+    StartMonth = as.integer(substr(StartDate_ym, 6, 7)),
+    CompletionYear  = as.integer(substr(CompletionDate_ym, 1, 4)),
+    CompletionMonth = as.integer(substr(CompletionDate_ym, 6, 7)),
+
+    # calculate month difference (approximate)
+    MonthDiff     = (CompletionYear - StartYear) * 12 + (CompletionMonth - StartMonth),
+    MonthDiff_int = MonthDiff  # integer months
+  )
+
+
+# filter out NA StartYear and StartYear > 2025
+CTG <- CTG %>%
+  filter(is.na(StartYear) | StartYear <= 2025)
+
+
+
+# filter out NA Phases
+CTG_filtered <- CTG %>%
+  filter(!is.na(Phases))
+
+# remove 1% and 99% extreme MonthDiff values
+lower <- quantile(CTG_filtered$MonthDiff, 0.01, na.rm = TRUE)
+upper <- quantile(CTG_filtered$MonthDiff, 0.99, na.rm = TRUE)
+
+CTG_filtered <- CTG_filtered %>%
+  filter(MonthDiff >= lower & MonthDiff <= upper)
+
+# calculate mean MonthDiff for each Phases
+phase_summary <- CTG_filtered %>%
+  group_by(Phases) %>%
+  summarise(
+    MeanMonth = mean(MonthDiff, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+print(phase_summary)
+
+# plot MonthDiff distribution by Phases with mean labels
+ggplot(CTG_filtered, aes(x = Phases, y = MonthDiff)) +
+  geom_violin(fill = "lightblue", alpha = 0.5) +  # violin plot
+  geom_boxplot(width = 0.2, outlier.colour = "lightblue") +  # boxplot overlay
+  # add mean labels
+  stat_summary(
+    fun = mean,
+    geom = "text",
+    aes(label = round(..y.., 1)),
+    vjust = -0.5,
+    color = "black",
+    size = 3
+  ) +
+  labs(
+    title = "Distribution of MonthDiff by Phases (without 1%/99% extremes)",
+    x = "Phases",
+    y = "MonthDiff (months)"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+## Question 2  Month / Seasonal Preference / Bias?
+Monthly Distribution: The number of clinical trial initiations is higher in January, September, and October , which may be related to "back from Christmas" and the "New fiscal year".
+
+```{r}
+# filter out NA
+CTG_filtered <- CTG %>%
+  filter(!is.na(StartMonth) & !is.na(Phases))
+
+# 1️⃣ Overall month distribution
+month_summary <- CTG_filtered %>%
+  group_by(StartMonth) %>%
+  summarise(
+    Count = n(),
+    .groups = 'drop'
+  ) %>%
+  arrange(StartMonth)
+
+print(month_summary)
+
+# plot overall distribution
+ggplot(month_summary, aes(x = factor(StartMonth, levels = 1:12), y = Count)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(
+    title = "Overall Distribution of Trial Start Months",
+    x = "Month",
+    y = "Number of Trials"
+  ) +
+  theme_minimal()
+
+# 2️⃣ Month distribution by Phases
+month_phase_summary <- CTG_filtered %>%
+  group_by(Phases, StartMonth) %>%
+  summarise(
+    Count = n(),
+    .groups = 'drop'
+  )
+
+# plot distribution by Phases
+ggplot(month_phase_summary, aes(x = factor(StartMonth, levels = 1:12), y = Count, fill = Phases)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  labs(
+    title = "Distribution of Trial Initiation Months by Phases",
+    x = "Month",
+    y = "Number of Trial Initiation",
+    fill = "Phases"
+  ) +
+  theme_minimal()
+
+
+# filter out NA Phases
+phase_count <- CTG %>%
+  filter(!is.na(Phases)) %>%
+  count(Phases) %>%
+  arrange(desc(n))
+
+print(phase_count)
+
+```
+## Question 3  Time Trend of Clinical Trials ?
+Overall Trend: The number of clinical trial initiations began to increase rapidly around the year 2000 and has peaked recently.
+
+Trend by Phase: The initiation count for all clinical trial phases (e.g., Phase 1, Phase 2, Phase 3, etc.) has shown a fast-growing trend since around 2000
+
+```{r}
+
+
+# filter out NA StartYear
+CTG_year <- CTG %>%
+  filter(!is.na(StartYear))
+
+# 1️⃣ Overall trial count by year
+year_summary <- CTG_year %>%
+  group_by(StartYear) %>%
+  summarise(
+    Count = n(),
+    .groups = 'drop'
+  ) %>%
+  arrange(StartYear)
+
+print(year_summary)
+
+# plot overall trend
+ggplot(year_summary, aes(x = StartYear, y = Count)) +
+  geom_line(color = "blue") +
+  geom_point(color = "darkgreen") +
+  labs(
+    title = "Overall Trend of Trial Initiations by Year",
+    x = "Year",
+    y = "Number of Trials"
+  ) +
+  theme_minimal()
+
+# 2️⃣ Trend by Phases
+year_phase_summary <- CTG_year %>%
+  filter(!is.na(Phases)) %>%
+  group_by(StartYear, Phases) %>%
+  summarise(
+    Count = n(),
+    .groups = 'drop'
+  )
+
+# plot trend by Phases
+ggplot(year_phase_summary, aes(x = StartYear, y = Count, color = Phases)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Trend of Trial Starts by Year and Phases",
+    x = "Year",
+    y = "Number of Trials",
+    color = "Phases"
+  ) +
+  theme_minimal()
+
+
+```
+## Question 4  Top 50 Firm / Non-Firm Sponsors?
+Top Industry/Firm Sponsors: GlaxoSmithKline, AstraZeneca, and Pfizer are the top three industry/firm sponsors by trial count.
+Top Non-Industry Sponsors: Assiut University, Cairo University, and the National Cancer Institute (NCI) are the top three non-industry sponsors by trial count.
+
+
+```{r}
+# top 50 sponsors
+
+top50_sponsors_firm = CTG %>%
+  filter(`Funder.Type` == "INDUSTRY") %>%
+  count(Sponsor, sort = TRUE) %>%
+  slice(1:50)
+
+top50_sponsors_nonfirm = CTG %>%
+  filter(`Funder.Type` != "INDUSTRY") %>%
+  count(Sponsor, sort = TRUE) %>%
+  slice(1:50)
+
+
+# hist graph
+top50_sponsors_firm <- top50_sponsors_firm %>%
+  arrange(n)  
+
+ggplot(top50_sponsors_firm, aes(x = n, y = reorder(Sponsor, n))) +
+  geom_col(fill = "steelblue") +
+  geom_text(aes(label = n), hjust = -0.1, size = 2) +  
+  labs(
+    title = "Top 50 Industry/firm Sponsors by Trial Count",
+    x = "Number of Trials",
+    y = "Sponsor"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))  
+
+
+top50_sponsors_nonfirm <- top50_sponsors_nonfirm %>%
+  arrange(n)  
+
+ggplot(top50_sponsors_nonfirm, aes(x = n, y = reorder(Sponsor, n))) +
+  geom_col(fill = "steelblue") +
+  geom_text(aes(label = n), hjust = -0.1, size = 2) +  
+  labs(
+    title = "Top 50 non-industry Sponsors by Trial Count",
+    x = "Number of Trials",
+    y = "Sponsor"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))  
+```
+
+## Question 5  Distribution by Sex?
+Sex Proportion: Across all clinical trials, the participant sex breakdown shows Female (9.7%) and Male (4.1%) , with 86.2% of trials including "ALL" sexes (i.e., not sex-limited).
+
+```{r}
+sex_overall <- CTG %>%
+  filter(!is.na(Sex)) %>%
+  count(Sex) %>%
+  mutate(Proportion = n / sum(n), Phases = "Overall")
+
+print(sex_overall)
+
+
+sex_by_phase <- CTG %>%
+  filter(!is.na(Sex) & !is.na(Phases)) %>%
+  group_by(Phases, Sex) %>%
+  summarise(Count = n(), .groups = 'drop') %>%
+  group_by(Phases) %>%
+  mutate(Proportion = Count / sum(Count)) %>%
+
+
+print(sex_by_phase)
+
+#  merge
+sex_plot_data <- bind_rows(sex_overall, sex_by_phase %>% select(Phases, Sex, Proportion))
+
+sex_plot_data$Phases <- factor(sex_plot_data$Phases,
+                               levels = c("Overall", sort(unique(sex_by_phase$Phases))))
+
+#  plot
+ggplot(sex_plot_data, aes(x = Phases, y = Proportion, fill = Sex)) +
+  geom_bar(stat = "identity") +
+  geom_text(aes(label = scales::percent(Proportion, accuracy = 0.1)),
+            position = position_stack(vjust = 0.5), size = 3) +  # 显示百分比
+  scale_fill_manual(
+    values = c(
+      "FEMALE" = "#FFB6C1",  # 粉红
+      "MALE"   = "#ADD8E6",  # 蓝色
+      "ALL"    = "#66CDAA"   # 绿色
+    )
+  ) +
+  scale_y_continuous(labels = percent_format()) +
+  labs(
+    title = "Sex Proportion Overall and by Phases",
+    x = "Phases",
+    y = "Proportion",
+    fill = "Sex"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+```
+
+## Question 6  Distribution by State?
+Geographical Distribution: California (CA), New York (NY), Texas (TX), and Florida (FL) are among the states with the highest number of clinical trials.
+
+```{r}
+
+# Location Distribution
+
+states_full <- c("Alabama","Alaska","Arizona","Arkansas","California","Colorado","Connecticut","Delaware",
+                 "Florida","Georgia","Hawaii","Idaho","Illinois","Indiana","Iowa","Kansas","Kentucky","Louisiana",
+                 "Maine","Maryland","Massachusetts","Michigan","Minnesota","Mississippi","Missouri","Montana",
+                 "Nebraska","Nevada","New Hampshire","New Jersey","New Mexico","New York","North Carolina","North Dakota",
+                 "Ohio","Oklahoma","Oregon","Pennsylvania","Rhode Island","South Carolina","South Dakota","Tennessee",
+                 "Texas","Utah","Vermont","Virginia","Washington","West Virginia","Wisconsin","Wyoming")
+
+states_full_lower <- tolower(states_full)
+
+CTG <- CTG %>%
+  mutate(Locations_clean = tolower(Locations))
+
+CTG_US <- CTG %>%
+  filter(
+    str_detect(Locations_clean, paste(states_full_lower, collapse = "|")) &  # 包含州名
+    str_detect(Locations_clean, "united states|usa|us")                      # 包含美国关键字
+  )
+
+```
+
+```{r}
+CTG_US_expanded <- CTG_US %>%
+  # 将多个完整地址拆成单独行
+  separate_rows(Locations_clean, sep = "\\|") %>%
+  mutate(Location = str_trim(Locations_clean))  # 去掉首尾空格
+
+
+CTG_US_expanded <- CTG_US_expanded %>%
+  rowwise() %>%
+  mutate(State = str_extract(Location, paste(states_full_lower, collapse = "|"))) %>%
+  ungroup()
+
+
+state_counts <- CTG_US_expanded %>%
+  filter(!is.na(State)) %>%
+  group_by(State) %>%
+  summarise(Trials = n(), .groups = "drop") %>%
+  arrange(desc(Trials))
+
+state_counts <- state_counts %>%
+  geocode(State, method = 'osm')
+
+
+``` 
+
+``` {r}
+us_map <- map_data("state")
+
+
+#——————————————————————————————————————————————
+states_full <- c("Alabama","Alaska","Arizona","Arkansas","California","Colorado","Connecticut","Delaware",
+                 "Florida","Georgia","Hawaii","Idaho","Illinois","Indiana","Iowa","Kansas","Kentucky","Louisiana",
+                 "Maine","Maryland","Massachusetts","Michigan","Minnesota","Mississippi","Missouri","Montana",
+                 "Nebraska","Nevada","New Hampshire","New Jersey","New Mexico","New York","North Carolina","North Dakota",
+                 "Ohio","Oklahoma","Oregon","Pennsylvania","Rhode Island","South Carolina","South Dakota","Tennessee",
+                 "Texas","Utah","Vermont","Virginia","Washington","West Virginia","Wisconsin","Wyoming")
+
+states_abbr <- c("AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA",
+                 "ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK",
+                 "OR","PA","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY")
+
+
+states_df <- data.frame(StateFull = tolower(states_full),
+                        Abbr = states_abbr,
+                        stringsAsFactors = FALSE)
+
+state_counts <- state_counts %>%
+  left_join(states_df, by = c("State" = "StateFull"))
+
+head(state_counts)
+#——————————————————————————————————————————————
+
+ggplot() +
+  geom_polygon(data = us_map, aes(x = long, y = lat, group = group),
+               fill = "lightblue", color = "white") +
+  geom_point(data = state_counts, aes(x = long, y = lat, size = Trials),
+             color = "lightyellow", alpha = 0.7) +
+  geom_text(data = state_counts,
+            aes(x = long, y = lat, label = Abbr),
+            vjust = -1.5, size = 2.5, fontface = "bold") +  
+  geom_text(data = state_counts,
+            aes(x = long, y = lat, label = Trials),
+            vjust = 1.5, size = 2.5, color = "black") +
+  scale_size_continuous(range = c(2, 10)) +
+  theme_minimal() +
+  labs(title = "Number of Trials by US State", size = "Trials")
+```
+
+## Question 7  Dimension Reduction : PCA+tSNE
+PCA: Principal Component Analysis (PCA) based on Conditions and Interventions displays a funnel-like or long-tail distribution of data points , with PC1 and PC2 explaining 4% and 3.4% of the variance, respectively.
+
+t-SNE: The t-SNE analysis, based on Conditions and Interventions, shows a clustered distribution of data in the 2D space, but without distinct, highly separated clusters.
+
+
+
+```{r}
+# cluster analysis of condition
+
+CTG_cd <- CTG %>%
+  filter(`Study Status`=="COMPLETED") %>%
+    filter(`Study Results` == "YES")
+
+
+```
+
+```{r}
+
+
+CTG_cd <- CTG_cd %>%
+  mutate(
+    # 组合字段
+    combined_text = paste(Conditions, Interventions, sep = " "),
+    # 清理
+    Conditions_clean = str_replace_all(Conditions, "\\|", " ") %>% tolower(),
+    Interventions_clean = str_replace_all(Interventions, "DRUG:|RADIATION:|DEVICE:|BEHAVIORAL:|PROCEDURE:|BIOLOGICAL:|OTHER:|DIAGNOSTIC_TEST:|DIETARY_SUPPLEMENT:", "") %>%
+      str_replace_all("\\|", " ") %>% tolower(),
+    combined_text = str_replace_all(combined_text, "DRUG:|RADIATION:|DEVICE:|BEHAVIORAL:|PROCEDURE:|BIOLOGICAL:|OTHER:|DIAGNOSTIC_TEST:|DIETARY_SUPPLEMENT:", "") %>%
+      str_replace_all("\\|", " ") %>% tolower()
+  ) %>%
+  filter(!is.na(combined_text), combined_text != "")
+
+
+CTG_sample <- CTG_cd
+cat("using all :", nrow(CTG_sample), "observations\n")
+
+
+# TF-IDF
+corpus <- Corpus(VectorSource(CTG_sample$combined_text))
+corpus <- tm_map(corpus, content_transformer(tolower))
+corpus <- tm_map(corpus, removePunctuation)
+corpus <- tm_map(corpus, removeNumbers)
+corpus <- tm_map(corpus, removeWords, stopwords("english"))
+corpus <- tm_map(corpus, stripWhitespace)
+
+dtm <- DocumentTermMatrix(corpus, control = list(weighting = weightTfIdf))
+dtm <- removeSparseTerms(dtm, 0.99)  # 大数据集使用更严格的阈值
+tfidf_matrix <- as.matrix(dtm)
+
+cat("TF-IDF矩阵维度:", dim(tfidf_matrix), "\n")
+```
+
+
+```{r}
+# PCA
+pca_result <- PCA(tfidf_matrix, ncp = 50, graph = FALSE)
+
+# PCA可视化 - ggplot2
+pca_df <- data.frame(
+  PC1 = pca_result$ind$coord[,1],
+  PC2 = pca_result$ind$coord[,2]
+)
+
+p1 <- ggplot(pca_df, aes(x = PC1, y = PC2)) +
+  geom_point(alpha = 0.4, color = "#2E86AB", size = 1.2) +
+  labs(
+    x = paste0("PC1 (", round(pca_result$eig[1,2], 1), "%)"),
+    y = paste0("PC2 (", round(pca_result$eig[2,2], 1), "%)"),
+    title = "PCA - Clinical Trials",
+    subtitle = "Based on Conditions + Interventions"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(size = 12, hjust = 0.5, color = "gray40"),
+    axis.title = element_text(size = 12),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(fill = NA, color = "gray70")
+  )
+
+ggsave("01_pca_plot.png", p1, width = 10, height = 8)
+
+```
+
+```{r}
+# 去除重复行
+pca_data_for_tsne <- pca_result$ind$coord[, 1:30]
+duplicated_rows <- duplicated(pca_data_for_tsne)
+n_duplicates <- sum(duplicated_rows)
+
+if(n_duplicates > 0) {
+  cat("发现", n_duplicates, "条重复数据，已自动移除\n")
+  pca_data_for_tsne <- pca_data_for_tsne[!duplicated_rows, ]
+  CTG_sample_unique <- CTG_sample[!duplicated_rows, ]
+} else {
+  CTG_sample_unique <- CTG_sample
+}
+
+set.seed(123)
+# 对于大数据集，调整perplexity
+n_samples <- nrow(pca_data_for_tsne)
+perplexity_value <- min(50, max(30, floor(n_samples * 0.01)))
+cat("使用", n_samples, "条唯一数据，perplexity =", perplexity_value, "\n")
+
+tsne_result <- Rtsne(pca_data_for_tsne,
+                     dims = 2, 
+                     perplexity = perplexity_value,
+                     verbose = TRUE,
+                     max_iter = 1000)
+
+# t-SNE可视化 - ggplot2
+tsne_df <- data.frame(
+  tSNE1 = tsne_result$Y[,1],
+  tSNE2 = tsne_result$Y[,2]
+)
+
+p2 <- ggplot(tsne_df, aes(x = tSNE1, y = tSNE2)) +
+  geom_point(alpha = 0.4, color = "#A23B72", size = 1.2) +
+  labs(
+    x = "t-SNE Dimension 1",
+    y = "t-SNE Dimension 2",
+    title = "t-SNE - Clinical Trials",
+    subtitle = paste("Based on", n_samples, "unique trials (Conditions + Interventions)")
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(size = 12, hjust = 0.5, color = "gray40"),
+    axis.title = element_text(size = 12),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(fill = NA, color = "gray70")
+  )
+
+ggsave("02_tsne_plot.png", p2, width = 10, height = 8)
+
+```
+
+
+## Question 8 Word CLoud
+
+Word Cloud: The most frequent keywords in studies that were completed and results obtained include "placebo", "cancer", "disease", "diabetes", "pain", and "hiv"
+
+
+```{r}
+
+# 10. 词云图 - 联合 (ggplot2)
+# ============================================
+cat("\n生成联合词云图...\n")
+
+word_freq_combined <- colSums(as.matrix(dtm))
+word_freq_combined <- sort(word_freq_combined, decreasing = TRUE)
+
+# 准备数据框
+wordcloud_combined_df <- data.frame(
+  word = names(head(word_freq_combined, 150)),
+  freq = as.numeric(head(word_freq_combined, 150))
+)
+
+p7 <- ggplot(wordcloud_combined_df, aes(label = word, size = freq, color = freq)) +
+  geom_text_wordcloud_area(rm_outside = TRUE) +
+  scale_size_area(max_size = 20) +
+  scale_color_gradient(low = "#C6DBEF", high = "#08519C") +
+  theme_minimal() +
+  labs(title = "Word Cloud - Combined (Conditions + Interventions)") +
+  theme(
+    plot.title = element_text(size = 18, face = "bold", hjust = 0.5, color = "#2E86AB"),
+    plot.background = element_rect(fill = "white", color = NA)
+  )
+
+ggsave("05_wordcloud_combined.png", p7, width = 12, height = 10)
+```
+
+
+
+## Future Directions
+
+
+Future Directions:I plan to explore the Clinical Trial Patterns of Firms , specifically examining what specific strategies firms adopt and which factors influence whether trials progress to later stages.
+
+Data Requirements: Additional firm-level and trial-level characteristics need to be collected for further analysis.
+
+
+
+
+
+
+
+
+
